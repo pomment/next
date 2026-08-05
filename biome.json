@@ -9,7 +9,8 @@
       "!!**/*.tsbuildinfo",
       "!!admin-ui/src/routeTree.gen.ts",
       "!!apps",
-      "!!apps-*.7z"
+      "!!apps-*.7z",
+      "!!skills/**/examples/**"
     ]
   },
   "formatter": {

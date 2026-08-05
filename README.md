@@ -23,6 +23,7 @@ bun run test:admin-e2e
 bun run dev
 bun run auth:hash-password
 bun run backup
+bun run import
 ```
 
 The admin UI is the `admin-ui` package in the Bun workspace:
@@ -81,6 +82,17 @@ bun run backup abort --url https://comments.example.com
 
 Export reads a consistent SQLite snapshot in a single transaction and streams canonical JSONL through gzip. The output path is overwritten directly and must not be the database path. Import verifies the complete file locally before logging in, uploads authenticated resumable batches to an empty target, and verifies the restored data again before completion. Public and admin data routes return HTTP 503 while an import is incomplete; authentication, health, and backup routes remain available. Plain HTTP targets require the explicit `--insecure` flag.
 
+## Comment Import
+
+An offline converter skill produces a Pomment Import Package v1 (`.zip` with `manifest.json` and `comments.jsonl`). Upload it through the admin API or the CLI:
+
+```sh
+bun run import preview --url https://comments.example.com package.zip
+bun run import apply --url https://comments.example.com package.zip
+```
+
+Preview validates the package and returns a summary plus a handle that expires after 15 minutes. Apply consumes the handle and re-uploads the same package, so the digest is rechecked before anything is written. V1 requires an empty target; applying the exact same package again replays as a no-op and returns the existing receipt. The ZIP contains raw private emails (checksummed, unencrypted); protect it like a backup.
+
 ## Implemented Routes
 
 - `GET /api/health`
@@ -99,6 +111,8 @@ Export reads a consistent SQLite snapshot in a single transaction and streams ca
 - `PUT /api/admin/backup/import/:id/batches/:sequence`
 - `POST /api/admin/backup/import/:id/complete`
 - `DELETE /api/admin/backup/import/:id`
+- `POST /api/admin/import/preview`
+- `POST /api/admin/import/apply`
 - `GET /api/admin/thread/list`
 - `GET /api/admin/thread/:id`
 - `POST /api/admin/thread/refresh`

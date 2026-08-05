@@ -1,10 +1,18 @@
 import { Database } from 'bun:sqlite';
 import type { Post } from '../../core/domain/post';
 import type { Thread } from '../../core/domain/thread';
+import type { ImportReceipt } from '../../core/import/receipt';
 import type { StoragePort } from '../../core/ports/storage';
 import { ServiceUnavailableError } from '../../core/errors';
-import { schemaSql } from './schema';
-import { postFromRow, threadFromRow, type PostRow, type ThreadRow } from './rows';
+import { schemaSql, POMMENT_SCHEMA_VERSION } from './schema';
+import {
+  importReceiptFromRow,
+  postFromRow,
+  threadFromRow,
+  type ImportReceiptRow,
+  type PostRow,
+  type ThreadRow,
+} from './rows';
 
 export interface BunSqliteStorageOptions {
   filename: string;
@@ -17,7 +25,7 @@ export class BunSqliteStorage implements StoragePort {
   constructor(options: BunSqliteStorageOptions) {
     this.db = new Database(options.filename, { create: true });
     const schemaVersion = this.db.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version;
-    if (schemaVersion > 1) {
+    if (schemaVersion > POMMENT_SCHEMA_VERSION) {
       this.db.close();
       throw new Error(`unsupported SQLite schema version: ${schemaVersion}`);
     }
@@ -180,7 +188,35 @@ export class BunSqliteStorage implements StoragePort {
       );
   }
 
-  async deletePostsByThread(threadId: number): Promise<void> {
-    this.db.query('DELETE FROM posts WHERE thread_id = ?').run(threadId);
+  async countThreads(): Promise<number> {
+    return this.db.query<{ count: number }, []>('SELECT COUNT(*) AS count FROM threads').get()!.count;
+  }
+
+  async countPosts(): Promise<number> {
+    return this.db.query<{ count: number }, []>('SELECT COUNT(*) AS count FROM posts').get()!.count;
+  }
+
+  async getImportReceipt(packageDigest: string): Promise<ImportReceipt | null> {
+    const row = this.db
+      .query<ImportReceiptRow, [string]>('SELECT * FROM pomment_import_receipts WHERE package_digest = ?')
+      .get(packageDigest);
+    return row ? importReceiptFromRow(row) : null;
+  }
+
+  async insertImportReceipt(receipt: ImportReceipt): Promise<void> {
+    this.db
+      .query(`
+        INSERT INTO pomment_import_receipts
+          (package_digest, format_version, plan_digest, thread_count, comment_count, completed_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        receipt.packageDigest,
+        receipt.formatVersion,
+        receipt.planDigest,
+        receipt.threadCount,
+        receipt.commentCount,
+        receipt.completedAt,
+      );
   }
 }

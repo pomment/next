@@ -1,5 +1,26 @@
 import type { Post } from '../../core/domain/post';
 import type { Thread } from '../../core/domain/thread';
+import type { ImportReceipt } from '../../core/import/receipt';
+
+export interface ImportReceiptRow {
+  package_digest: string;
+  format_version: number;
+  plan_digest: string;
+  thread_count: number;
+  comment_count: number;
+  completed_at: number;
+}
+
+export function importReceiptFromRow(row: ImportReceiptRow): ImportReceipt {
+  return {
+    packageDigest: row.package_digest,
+    formatVersion: row.format_version,
+    planDigest: row.plan_digest,
+    threadCount: row.thread_count,
+    commentCount: row.comment_count,
+    completedAt: row.completed_at,
+  };
+}
 
 export interface ThreadRow {
   id: number;

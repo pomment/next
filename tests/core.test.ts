@@ -3,6 +3,7 @@ import {
   PommentCore,
   type CaptchaPort,
   type EditPostInput,
+  type ImportReceipt,
   type Post,
   type StoragePort,
   type Thread,
@@ -74,9 +75,23 @@ class MemoryStorage implements StoragePort {
     );
   }
 
-  async deletePostsByThread(threadId: number): Promise<void> {
-    this.posts.set(threadId, []);
+  async countThreads(): Promise<number> {
+    return this.threads.size;
   }
+
+  async countPosts(): Promise<number> {
+    let count = 0;
+    for (const posts of this.posts.values()) {
+      count += posts.length;
+    }
+    return count;
+  }
+
+  async getImportReceipt(): Promise<ImportReceipt | null> {
+    return null;
+  }
+
+  async insertImportReceipt(): Promise<void> {}
 }
 
 describe('PommentCore', () => {

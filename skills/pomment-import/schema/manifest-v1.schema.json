@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pomment.dev/schemas/import/manifest-v1.schema.json",
+  "title": "Pomment Import Manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "version", "generator", "source", "counts", "comments", "threads"],
+  "properties": {
+    "format": { "const": "pomment-import" },
+    "version": { "const": 1 },
+    "generator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "commentCount"],
+      "properties": {
+        "format": { "type": "string", "minLength": 1 },
+        "commentCount": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["threads", "comments", "unsupportedComments", "excludedComments"],
+      "properties": {
+        "threads": { "type": "integer", "minimum": 0 },
+        "comments": { "type": "integer", "minimum": 0 },
+        "unsupportedComments": { "type": "integer", "minimum": 0 },
+        "excludedComments": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "comments": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "const": "comments.jsonl" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "threads": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sourceId", "slug", "url", "title", "locked"],
+        "properties": {
+          "sourceId": { "type": "string", "minLength": 1 },
+          "slug": { "type": "string", "minLength": 1 },
+          "url": { "type": "string" },
+          "title": { "type": "string", "minLength": 1 },
+          "locked": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

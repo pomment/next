@@ -1,16 +1,10 @@
 import { defaultCoreConfig, type PommentCoreConfig } from './domain/config';
-import type {
-  CreateAdminPostInput,
-  CreateUserPostInput,
-  EditPostInput,
-  ImportThreadInput,
-  ImportThreadResult,
-  LegacyPostInput,
-  Post,
-  PostListResult,
-} from './domain/post';
+import type { CreateAdminPostInput, CreateUserPostInput, EditPostInput, Post, PostListResult } from './domain/post';
 import type { Thread, UpdateThreadInput } from './domain/thread';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from './errors';
+import { buildImportPlan, buildImportPreview, type ImportPreviewV1 } from './import/plan';
+import { POMMENT_IMPORT_VERSION, type ValidatedImportPackage } from './import/v1';
+import type { ImportApplyResult, ImportReceipt } from './import/receipt';
 import { InlineJobPort, type JobPort } from './ports/jobs';
 import type { CaptchaPort } from './ports/captcha';
 import type { StoragePort } from './ports/storage';
@@ -256,6 +250,110 @@ export class PommentCore {
     return this.deps.storage.listThreads();
   }
 
+  async previewImportPackage(pkg: ValidatedImportPackage): Promise<ImportPreviewV1> {
+    const plan = await buildImportPlan(pkg, { avatarHash: this.config.avatarHash });
+    const [threadCount, postCount, receipt] = await Promise.all([
+      this.deps.storage.countThreads(),
+      this.deps.storage.countPosts(),
+      this.deps.storage.getImportReceipt(pkg.packageDigest),
+    ]);
+    return buildImportPreview(pkg, plan, {
+      empty: threadCount === 0 && postCount === 0,
+      alreadyCompleted: receipt !== null,
+    });
+  }
+
+  async applyImportPackage(pkg: ValidatedImportPackage): Promise<ImportApplyResult> {
+    return this.deps.storage.transaction(async (storage) => {
+      const existing = await storage.getImportReceipt(pkg.packageDigest);
+      if (existing) {
+        return { receipt: existing, applied: false };
+      }
+      const threadCount = await storage.countThreads();
+      const postCount = await storage.countPosts();
+      if (threadCount !== 0 || postCount !== 0) {
+        throw new ConflictError('import target is not empty');
+      }
+
+      const plan = await buildImportPlan(pkg, { avatarHash: this.config.avatarHash });
+
+      const threadIds = new Map<string, number>();
+      for (const thread of plan.threads) {
+        const id = await storage.createThread({
+          id: 0,
+          slug: thread.slug,
+          url: thread.url,
+          title: thread.title,
+          locked: thread.locked,
+          amount: 0,
+          firstPostAt: 0,
+          latestPostAt: 0,
+        });
+        threadIds.set(thread.sourceId, id);
+      }
+
+      const postIds = new Map<string, number>();
+      const inserted = new Map<string, Post>();
+      for (const comment of plan.comments) {
+        const post: Post = {
+          id: 0,
+          name: comment.name,
+          email: comment.email,
+          emailHashed: comment.emailHashed,
+          website: comment.website,
+          parent: 0,
+          content: comment.content,
+          hidden: comment.hidden,
+          byAdmin: false,
+          receiveEmail: false,
+          editKey: '',
+          createdAt: comment.createdAt,
+          updatedAt: comment.updatedAt,
+          origContent: comment.origContent,
+          avatar: '',
+          rating: 0,
+        };
+        const id = await storage.appendPost(threadIds.get(comment.threadSourceId)!, post);
+        postIds.set(comment.sourceId, id);
+        inserted.set(comment.sourceId, { ...post, id });
+      }
+
+      for (const comment of plan.comments) {
+        if (comment.parentSourceId !== null) {
+          const post = inserted.get(comment.sourceId)!;
+          await storage.updatePost(threadIds.get(comment.threadSourceId)!, {
+            ...post,
+            parent: postIds.get(comment.parentSourceId)!,
+          });
+        }
+      }
+
+      for (const thread of plan.threads) {
+        await storage.updateThread({
+          id: threadIds.get(thread.sourceId)!,
+          slug: thread.slug,
+          url: thread.url,
+          title: thread.title,
+          locked: thread.locked,
+          amount: thread.amount,
+          firstPostAt: thread.firstPostAt,
+          latestPostAt: thread.latestPostAt,
+        });
+      }
+
+      const receipt: ImportReceipt = {
+        packageDigest: pkg.packageDigest,
+        formatVersion: POMMENT_IMPORT_VERSION,
+        planDigest: plan.planDigest,
+        threadCount: plan.threads.length,
+        commentCount: plan.comments.length,
+        completedAt: Date.now(),
+      };
+      await storage.insertImportReceipt(receipt);
+      return { receipt, applied: true };
+    });
+  }
+
   async updateThreadMeta(input: UpdateThreadInput): Promise<Thread> {
     this.validateUpdateThreadInput(input);
     if (input.url && !isHttpUrl(input.url)) {
@@ -302,100 +400,6 @@ export class PommentCore {
 
     await storage.updateThread(updated);
     return updated;
-  }
-
-  async importThread(input: ImportThreadInput): Promise<ImportThreadResult> {
-    this.validateImportInput(input);
-
-    const { threadId, postCount } = await this.deps.storage.transaction(async (storage) => {
-      const existing = await storage.getThreadBySlug(input.thread.slug);
-      let threadId: number;
-      if (existing) {
-        threadId = existing.id;
-        await storage.updateThread({ ...input.thread, id: threadId });
-        await storage.deletePostsByThread(threadId);
-      } else {
-        threadId = await storage.createThread({ ...input.thread, id: 0 });
-      }
-
-      const idMapping = new Map<string, number>();
-      for (const legacy of input.posts) {
-        const post: Post = {
-          id: 0,
-          name: legacy.name,
-          email: legacy.email,
-          emailHashed: legacy.emailHashed,
-          website: legacy.website ?? '',
-          parent: 0,
-          content: legacy.content,
-          hidden: legacy.hidden ?? false,
-          byAdmin: legacy.byAdmin ?? false,
-          receiveEmail: legacy.receiveEmail ?? false,
-          editKey: legacy.editKey ?? '',
-          createdAt: legacy.createdAt,
-          updatedAt: legacy.updatedAt,
-          origContent: legacy.origContent ?? legacy.content,
-          avatar: legacy.avatar ?? '',
-          rating: legacy.rating ?? 0,
-        };
-        const newId = await storage.appendPost(threadId, post);
-        idMapping.set(legacy.id, newId);
-      }
-
-      for (const legacy of input.posts) {
-        if (legacy.parent) {
-          const newParentId = idMapping.get(legacy.parent);
-          if (newParentId !== undefined) {
-            const newPostId = idMapping.get(legacy.id)!;
-            await storage.updatePost(threadId, {
-              ...this.legacyPostToPost(legacy),
-              id: newPostId,
-              parent: newParentId,
-            });
-          }
-        }
-      }
-
-      await storage.updateThread({ ...input.thread, id: threadId });
-      return { threadId, postCount: input.posts.length };
-    });
-
-    return { thread: { ...input.thread, id: threadId }, postCount };
-  }
-
-  private legacyPostToPost(input: LegacyPostInput): Post {
-    return {
-      id: 0,
-      name: input.name,
-      email: input.email,
-      emailHashed: input.emailHashed,
-      website: input.website ?? '',
-      parent: 0,
-      content: input.content,
-      hidden: input.hidden ?? false,
-      byAdmin: input.byAdmin ?? false,
-      receiveEmail: input.receiveEmail ?? false,
-      editKey: input.editKey ?? '',
-      createdAt: input.createdAt,
-      updatedAt: input.updatedAt,
-      origContent: input.origContent ?? input.content,
-      avatar: input.avatar ?? '',
-      rating: input.rating ?? 0,
-    };
-  }
-
-  private validateImportInput(input: ImportThreadInput): void {
-    if (!input.thread.slug || !input.thread.title) {
-      throw new ValidationError('missing required thread fields');
-    }
-    if (!Array.isArray(input.posts)) {
-      throw new ValidationError('posts must be an array');
-    }
-    for (const post of input.posts) {
-      if (!post.id || !post.emailHashed || !post.content) {
-        throw new ValidationError('missing required post fields');
-      }
-    }
   }
 
   private emptyThread(seed: Partial<Pick<Thread, 'id' | 'slug'>>): Thread {

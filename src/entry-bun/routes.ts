@@ -1,21 +1,27 @@
-import type { AdminAuth, BackupImportPort, PommentCore, StartBackupImportInput } from '../core';
 import type {
-  AdminEditPostInput,
-  CreateAdminPostInput,
-  CreateUserPostInput,
-  ImportThreadInput,
-} from '../core/domain/post';
+  AdminAuth,
+  BackupImportPort,
+  ImportDiagnostic,
+  PommentCore,
+  StartBackupImportInput,
+  ValidatedImportPackage,
+} from '../core';
+import { ImportValidationError, validateImportPackageV1 } from '../core';
+import type { AdminEditPostInput, CreateAdminPostInput, CreateUserPostInput } from '../core/domain/post';
 import type { UpdateThreadInput } from '../core/domain/thread';
 import {
+  ConflictError,
   ForbiddenError,
   NotFoundError,
   ServiceUnavailableError,
   TooManyRequestsError,
   UnauthorizedError,
+  ValidationError,
 } from '../core/errors';
+import { IMPORT_ZIP_MAX_COMPRESSED_BYTES, readImportPackageZip } from '../runtime-bun/import-package/zip';
 import { readBytesLimited, readJson, readJsonLimited } from './body';
 import { matchPath } from './params';
-import { jsonError, jsonSuccess, text } from './responses';
+import { type ApiResponse, json, jsonError, jsonSuccess, text } from './responses';
 
 export type Handler = (request: Request, params: Record<string, string>) => Promise<Response>;
 
@@ -42,10 +48,35 @@ export interface HandlerOptions {
 
 const ADMIN_COOKIE = 'pomment_admin_session';
 
+export const IMPORT_HANDLE_TTL_MS = 15 * 60 * 1000;
+
+interface ImportHandle {
+  packageDigest: string;
+  planDigest: string;
+  configFingerprint: string;
+  expiresAt: number;
+}
+
 export function createHandler(
   core: PommentCore,
   options: HandlerOptions = {},
 ): (request: Request, context?: RequestContext) => Promise<Response> {
+  const importHandles = new Map<string, ImportHandle>();
+
+  function sweepImportHandles(): void {
+    const now = Date.now();
+    for (const [handle, stored] of importHandles) {
+      if (stored.expiresAt <= now) {
+        importHandles.delete(handle);
+      }
+    }
+  }
+
+  async function readUploadedImportPackage(request: Request): Promise<ValidatedImportPackage> {
+    const bytes = await readBytesLimited(request, IMPORT_ZIP_MAX_COMPRESSED_BYTES + 1);
+    return validateImportPackageV1(await readImportPackageZip(bytes));
+  }
+
   const routes: Route[] = [
     {
       method: 'GET',
@@ -125,6 +156,50 @@ export function createHandler(
       },
     },
     {
+      method: 'POST',
+      path: '/api/admin/import/preview',
+      handler: async (request) => {
+        const pkg = await readUploadedImportPackage(request);
+        const preview = await core.previewImportPackage(pkg);
+        sweepImportHandles();
+        const handle = crypto.randomUUID();
+        const handleExpiresAt = Date.now() + IMPORT_HANDLE_TTL_MS;
+        importHandles.set(handle, {
+          packageDigest: preview.packageDigest,
+          planDigest: preview.planDigest,
+          configFingerprint: preview.configFingerprint,
+          expiresAt: handleExpiresAt,
+        });
+        return jsonSuccess({ handle, handleExpiresAt, preview });
+      },
+    },
+    {
+      method: 'POST',
+      path: '/api/admin/import/apply',
+      handler: async (request) => {
+        const handle = request.headers.get('x-pomment-import-handle');
+        if (!handle) {
+          throw new ValidationError('missing import handle');
+        }
+        sweepImportHandles();
+        const stored = importHandles.get(handle);
+        if (!stored) {
+          throw new ConflictError('unknown or expired import handle');
+        }
+        const pkg = await readUploadedImportPackage(request);
+        const fresh = await core.previewImportPackage(pkg);
+        if (
+          fresh.packageDigest !== stored.packageDigest ||
+          fresh.planDigest !== stored.planDigest ||
+          fresh.configFingerprint !== stored.configFingerprint
+        ) {
+          throw new ConflictError('import handle does not match package');
+        }
+        importHandles.delete(handle);
+        return jsonSuccess(await core.applyImportPackage(pkg));
+      },
+    },
+    {
       method: 'GET',
       path: '/robots.txt',
       handler: async () => text('User-Agent: *\nDisallow: /\n'),
@@ -200,14 +275,6 @@ export function createHandler(
       handler: async (request) => jsonSuccess(await core.updateThreadMeta(await readJson<UpdateThreadInput>(request))),
     },
     {
-      method: 'POST',
-      path: '/api/admin/thread/import',
-      handler: async (request) => {
-        const body = await readJson<ImportThreadInput>(request);
-        return jsonSuccess(await core.importThread(body));
-      },
-    },
-    {
       method: 'GET',
       path: '/api/admin/posts/:threadId/:postId',
       handler: async (_request, params) =>
@@ -281,6 +348,14 @@ export function createHandler(
       }
       if (pathname === '/api/admin/login' && error instanceof TooManyRequestsError) {
         options.onAdminAuthEvent?.('login-rate-limited', context.clientIp);
+      }
+      if (error instanceof ImportValidationError) {
+        const body: ApiResponse<null> & { diagnostics: ImportDiagnostic[] } = {
+          code: 400,
+          data: null,
+          diagnostics: error.diagnostics,
+        };
+        return withAdminHeaders(json(body, 400), pathname);
       }
       return withAdminHeaders(jsonError(error), pathname);
     } finally {

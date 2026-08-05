@@ -74,32 +74,3 @@ export interface PostListResult {
   meta: Thread;
   post: PublicPost[];
 }
-
-export interface LegacyPostInput {
-  id: string;
-  name: string;
-  email: string;
-  emailHashed: string;
-  website?: string;
-  avatar?: string;
-  parent?: string;
-  content: string;
-  origContent?: string;
-  hidden?: boolean;
-  rating?: number;
-  byAdmin?: boolean;
-  receiveEmail?: boolean;
-  editKey?: string;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface ImportThreadInput {
-  thread: Thread;
-  posts: LegacyPostInput[];
-}
-
-export interface ImportThreadResult {
-  thread: Thread;
-  postCount: number;
-}

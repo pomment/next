@@ -1,3 +1,5 @@
+export const POMMENT_SCHEMA_VERSION = 2;
+
 export const schemaSql = `
 PRAGMA foreign_keys = ON;
 
@@ -63,6 +65,15 @@ CREATE TABLE IF NOT EXISTS backup_import_batches (
   FOREIGN KEY(import_id) REFERENCES backup_imports(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS pomment_import_receipts (
+  package_digest TEXT PRIMARY KEY,
+  format_version INTEGER NOT NULL,
+  plan_digest TEXT NOT NULL,
+  thread_count INTEGER NOT NULL,
+  comment_count INTEGER NOT NULL,
+  completed_at INTEGER NOT NULL
+);
+
 CREATE TRIGGER IF NOT EXISTS block_threads_insert_during_backup_import
 BEFORE INSERT ON threads
 WHEN EXISTS (SELECT 1 FROM backup_imports WHERE status = 'uploading')
@@ -105,5 +116,5 @@ BEGIN
   SELECT RAISE(ABORT, 'backup import is in progress');
 END;
 
-PRAGMA user_version = 1;
+PRAGMA user_version = ${POMMENT_SCHEMA_VERSION};
 `;

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pomment.dev/schemas/import/comment-v1.schema.json",
+  "title": "Pomment Import Comment v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sourceId",
+    "threadSourceId",
+    "parentSourceId",
+    "author",
+    "content",
+    "originalContent",
+    "moderation",
+    "createdAt",
+    "updatedAt"
+  ],
+  "properties": {
+    "sourceId": { "type": "string", "minLength": 1 },
+    "threadSourceId": { "type": "string", "minLength": 1 },
+    "parentSourceId": { "type": ["string", "null"], "minLength": 1 },
+    "author": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "email", "website"],
+      "properties": {
+        "kind": { "const": "commenter" },
+        "name": { "type": "string", "minLength": 1 },
+        "email": { "type": "string" },
+        "website": { "type": ["string", "null"] }
+      }
+    },
+    "content": { "type": "string", "minLength": 1 },
+    "originalContent": { "type": ["string", "null"] },
+    "moderation": { "enum": ["visible", "hidden"] },
+    "createdAt": { "type": "integer", "minimum": 0, "maximum": 8640000000000000 },
+    "updatedAt": { "type": ["integer", "null"], "minimum": 0, "maximum": 8640000000000000 }
+  }
+}

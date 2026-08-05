@@ -1,0 +1,90 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  POMMENT_IMPORT_COMMENTS_PATH,
+  POMMENT_IMPORT_FORMAT,
+  POMMENT_IMPORT_VERSION,
+  serializeImportCommentV1,
+  serializeImportManifestV1,
+  validateImportPackageV1,
+} from '../src/core';
+import { buildPackage } from './import-fixture';
+
+interface JsonSchemaNode {
+  const?: unknown;
+  enum?: unknown[];
+  pattern?: string;
+  properties?: Record<string, JsonSchemaNode>;
+  required?: string[];
+  items?: JsonSchemaNode;
+}
+
+const exampleDir = 'skills/pomment-import/examples/minimal';
+const schemaDir = 'skills/pomment-import/schema';
+
+function sortedKeys(node: JsonSchemaNode | undefined): string[] {
+  return Object.keys(node?.properties ?? {}).sort();
+}
+
+function sortedValues(values: readonly string[]): string[] {
+  return [...values].sort();
+}
+
+async function readSchema(name: string): Promise<JsonSchemaNode> {
+  const parsed: unknown = await Bun.file(`${schemaDir}/${name}`).json();
+  return parsed as JsonSchemaNode;
+}
+
+describe('examples/minimal', () => {
+  test('passes validateImportPackageV1', async () => {
+    const manifestBytes = new Uint8Array(await Bun.file(`${exampleDir}/manifest.json`).arrayBuffer());
+    const commentsBytes = new Uint8Array(await Bun.file(`${exampleDir}/comments.jsonl`).arrayBuffer());
+    const validated = await validateImportPackageV1({ manifestBytes, commentsBytes });
+    expect(validated.packageDigest).toMatch(/^[0-9a-f]{64}$/);
+    expect(validated.manifest.threads).toHaveLength(1);
+    expect(validated.comments).toHaveLength(2);
+    expect(validated.comments[1]?.parentSourceId).toBe(validated.comments[0]?.sourceId);
+  });
+});
+
+describe('JSON Schema freshness', () => {
+  test('manifest schema matches the core manifest shape', async () => {
+    const schema = await readSchema('manifest-v1.schema.json');
+    const { manifest } = await buildPackage({});
+    const canonical = JSON.parse(serializeImportManifestV1(manifest)) as Record<string, unknown>;
+
+    expect(sortedKeys(schema)).toEqual(
+      sortedValues(['format', 'version', 'generator', 'source', 'counts', 'comments', 'threads']),
+    );
+    expect(sortedValues(schema.required ?? [])).toEqual(sortedKeys(schema));
+
+    for (const key of ['generator', 'source', 'counts', 'comments']) {
+      const nested = canonical[key] as Record<string, unknown>;
+      expect(sortedKeys(schema.properties?.[key])).toEqual(sortedValues(Object.keys(nested)));
+    }
+    expect(sortedKeys(schema.properties?.threads?.items)).toEqual(
+      sortedValues(['sourceId', 'slug', 'url', 'title', 'locked']),
+    );
+
+    expect(schema.properties?.format?.const).toBe(POMMENT_IMPORT_FORMAT);
+    expect(schema.properties?.version?.const).toBe(POMMENT_IMPORT_VERSION);
+    expect(schema.properties?.comments?.properties?.path?.const).toBe(POMMENT_IMPORT_COMMENTS_PATH);
+    expect(schema.properties?.comments?.properties?.sha256?.pattern).toBe('^[0-9a-f]{64}$');
+  });
+
+  test('comment schema matches the core comment shape', async () => {
+    const schema = await readSchema('comment-v1.schema.json');
+    const { comments } = await buildPackage({});
+    const canonical = JSON.parse(serializeImportCommentV1(comments[0])) as Record<string, unknown>;
+    const canonicalKeys = sortedValues(Object.keys(canonical));
+
+    expect(sortedKeys(schema)).toEqual(canonicalKeys);
+    expect(sortedValues(schema.required ?? [])).toEqual(canonicalKeys);
+
+    const author = canonical.author as Record<string, unknown>;
+    expect(sortedValues(Object.keys(author))).toEqual(sortedValues(['kind', 'name', 'email', 'website']));
+    expect(sortedKeys(schema.properties?.author)).toEqual(sortedValues(Object.keys(author)));
+
+    expect(schema.properties?.author?.properties?.kind?.const).toBe('commenter');
+    expect(schema.properties?.moderation?.enum).toEqual(['visible', 'hidden']);
+  });
+});

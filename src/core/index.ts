@@ -12,3 +12,6 @@ export * from './ports/admin-auth';
 export * from './ports/backup-import';
 export * from './support/admin-password';
 export * from './backup/v1';
+export * from './import/v1';
+export * from './import/plan';
+export * from './import/receipt';

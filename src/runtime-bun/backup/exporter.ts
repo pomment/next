@@ -48,7 +48,9 @@ export async function exportBunSqliteBackup(
   let result: BunSqliteBackupExportResult | undefined;
   try {
     const schemaVersion = db.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version;
-    if (schemaVersion !== BACKUP_SOURCE_SCHEMA_VERSION) {
+    // schema v2 only adds pomment_import_receipts; the backed-up threads/posts shape is unchanged,
+    // so backups of v1 and v2 databases both record BACKUP_SOURCE_SCHEMA_VERSION
+    if (schemaVersion < BACKUP_SOURCE_SCHEMA_VERSION || schemaVersion > 2) {
       throw new Error(`unsupported SQLite schema version: ${schemaVersion}`);
     }
     db.exec('BEGIN');

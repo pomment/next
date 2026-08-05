@@ -16,11 +16,13 @@
     "auth:hash-password": "bun run src/entry-bun/hash-password.ts",
     "backup": "bun run src/entry-bun/backup.ts",
     "format": "biome format --write .",
+    "import": "bun run src/entry-bun/import.ts",
     "lint": "biome lint .",
     "lint:fix": "biome lint --write .",
     "test": "bun test",
     "test:admin-e2e": "bun run admin:build && bun run e2e/admin-ui.ts",
     "test:smoke": "bun run e2e/smoke.ts",
+    "test:import-smoke": "bun run e2e/import-smoke.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

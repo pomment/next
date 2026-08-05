@@ -1,0 +1,2 @@
+# Import package fixtures are byte-canonical conformance data; CRLF conversion breaks validation.
+skills/**/examples/** text eol=lf
