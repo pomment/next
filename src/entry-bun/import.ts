@@ -1,9 +1,9 @@
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
-import type { ApiResponse } from './responses';
 import type { ImportApplyResult, ImportPreviewV1 } from '../core';
 import { validateImportPackageV1 } from '../core';
-import { IMPORT_ZIP_MAX_COMPRESSED_BYTES, readImportPackageZip } from '../runtime-bun/import-package/zip';
+import { IMPORT_ZIP_MAX_ARCHIVE_BYTES, readImportPackageZip } from '../runtime-bun/import-package/zip';
+import type { ApiResponse } from './responses';
 
 const [command, ...args] = Bun.argv.slice(2);
 
@@ -61,10 +61,11 @@ async function prepare(args: string[]): Promise<{ target: URL; cookie: string; z
   const parsed = parseArgs(args, ['url'], ['insecure']);
   if (parsed.positionals.length !== 1) throw new Error(usage());
   const target = targetUrl(requiredOption(parsed, 'url'), parsed.flags.has('insecure'));
-  const zipBytes = new Uint8Array(await Bun.file(parsed.positionals[0]).arrayBuffer());
-  if (zipBytes.byteLength > IMPORT_ZIP_MAX_COMPRESSED_BYTES) {
-    throw new Error(`Package exceeds the ${IMPORT_ZIP_MAX_COMPRESSED_BYTES}-byte archive limit`);
+  const packageFile = Bun.file(parsed.positionals[0]);
+  if (packageFile.size > IMPORT_ZIP_MAX_ARCHIVE_BYTES) {
+    throw new Error(`Package exceeds the ${IMPORT_ZIP_MAX_ARCHIVE_BYTES}-byte archive limit`);
   }
+  const zipBytes = new Uint8Array(await packageFile.arrayBuffer());
   await validateImportPackageV1(await readImportPackageZip(zipBytes));
   const cookie = await login(target);
   return { target, cookie, zipBytes };

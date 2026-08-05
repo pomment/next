@@ -52,6 +52,20 @@ export interface ImportPlan {
   planDigest: string;
 }
 
+interface ThreadAggregate {
+  amount: number;
+  firstPostAt: number | null;
+  latestPostAt: number | null;
+}
+
+interface PreviewAggregate {
+  comments: number;
+  roots: number;
+  replies: number;
+  visible: number;
+  hidden: number;
+}
+
 const textEncoder = new TextEncoder();
 
 export async function importConfigFingerprint(config: ImportPlanConfig): Promise<string> {
@@ -70,24 +84,49 @@ export async function buildImportPlan(pkg: ValidatedImportPackage, config: Impor
     originalContentDefaulted: 0,
   };
 
+  const threadAggregates = new Map<string, ThreadAggregate>();
+  for (const thread of pkg.manifest.threads) {
+    threadAggregates.set(thread.sourceId, {
+      amount: 0,
+      firstPostAt: null,
+      latestPostAt: null,
+    });
+  }
+
   const comments: ImportPlanComment[] = [];
   for (const comment of pkg.comments) {
-    comments.push(await normalizeComment(comment, config, normalization));
+    const normalized = await normalizeComment(comment, config, normalization);
+    comments.push(normalized);
+
+    const aggregate = threadAggregates.get(normalized.threadSourceId);
+    if (!aggregate) {
+      throw new Error(`validated import plan references unknown thread "${normalized.threadSourceId}"`);
+    }
+    if (!normalized.hidden) {
+      aggregate.amount += 1;
+    }
+    if (aggregate.firstPostAt === null || normalized.createdAt < aggregate.firstPostAt) {
+      aggregate.firstPostAt = normalized.createdAt;
+    }
+    if (aggregate.latestPostAt === null || normalized.createdAt > aggregate.latestPostAt) {
+      aggregate.latestPostAt = normalized.createdAt;
+    }
   }
 
   const threads: ImportPlanThread[] = pkg.manifest.threads.map((thread) => {
-    const threadComments = comments.filter((comment) => comment.threadSourceId === thread.sourceId);
-    const visible = threadComments.filter((comment) => !comment.hidden);
-    const createdAtValues = threadComments.map((comment) => comment.createdAt);
+    const aggregate = threadAggregates.get(thread.sourceId);
+    if (!aggregate) {
+      throw new Error(`validated import plan is missing thread "${thread.sourceId}"`);
+    }
     return {
       sourceId: thread.sourceId,
       slug: thread.slug,
       url: thread.url,
       title: thread.title,
       locked: thread.locked,
-      amount: visible.length,
-      firstPostAt: createdAtValues.length > 0 ? Math.min(...createdAtValues) : 0,
-      latestPostAt: createdAtValues.length > 0 ? Math.max(...createdAtValues) : 0,
+      amount: aggregate.amount,
+      firstPostAt: aggregate.firstPostAt ?? 0,
+      latestPostAt: aggregate.latestPostAt ?? 0,
     };
   });
 
@@ -210,7 +249,64 @@ export function buildImportPreview(
   plan: ImportPlan,
   target: { empty: boolean; alreadyCompleted: boolean },
 ): ImportPreviewV1 {
-  const createdAtValues = plan.comments.map((comment) => comment.createdAt);
+  const perThreadCounts = new Map<string, PreviewAggregate>();
+  for (const thread of plan.threads) {
+    perThreadCounts.set(thread.sourceId, {
+      comments: 0,
+      roots: 0,
+      replies: 0,
+      visible: 0,
+      hidden: 0,
+    });
+  }
+
+  let earliestCreatedAt: number | null = null;
+  let latestCreatedAt: number | null = null;
+  for (const comment of plan.comments) {
+    const counts = perThreadCounts.get(comment.threadSourceId);
+    if (!counts) {
+      throw new Error(`import preview references unknown thread "${comment.threadSourceId}"`);
+    }
+    counts.comments += 1;
+    if (comment.parentSourceId === null) {
+      counts.roots += 1;
+    } else {
+      counts.replies += 1;
+    }
+    if (comment.hidden) {
+      counts.hidden += 1;
+    } else {
+      counts.visible += 1;
+    }
+    if (earliestCreatedAt === null || comment.createdAt < earliestCreatedAt) {
+      earliestCreatedAt = comment.createdAt;
+    }
+    if (latestCreatedAt === null || comment.createdAt > latestCreatedAt) {
+      latestCreatedAt = comment.createdAt;
+    }
+  }
+
+  let roots = 0;
+  let replies = 0;
+  let visible = 0;
+  let hidden = 0;
+  const perThread = plan.threads.map((thread) => {
+    const counts = perThreadCounts.get(thread.sourceId);
+    if (!counts) {
+      throw new Error(`import preview is missing thread "${thread.sourceId}"`);
+    }
+    roots += counts.roots;
+    replies += counts.replies;
+    visible += counts.visible;
+    hidden += counts.hidden;
+    return {
+      sourceId: thread.sourceId,
+      slug: thread.slug,
+      title: thread.title,
+      ...counts,
+    };
+  });
+
   return {
     format: POMMENT_IMPORT_FORMAT,
     version: POMMENT_IMPORT_VERSION,
@@ -219,25 +315,13 @@ export function buildImportPreview(
     configFingerprint: plan.configFingerprint,
     threads: plan.threads.length,
     comments: plan.comments.length,
-    roots: plan.comments.filter((comment) => comment.parentSourceId === null).length,
-    replies: plan.comments.filter((comment) => comment.parentSourceId !== null).length,
-    visible: plan.comments.filter((comment) => !comment.hidden).length,
-    hidden: plan.comments.filter((comment) => comment.hidden).length,
-    earliestCreatedAt: createdAtValues.length > 0 ? Math.min(...createdAtValues) : null,
-    latestCreatedAt: createdAtValues.length > 0 ? Math.max(...createdAtValues) : null,
-    perThread: plan.threads.map((thread) => {
-      const threadComments = plan.comments.filter((comment) => comment.threadSourceId === thread.sourceId);
-      return {
-        sourceId: thread.sourceId,
-        slug: thread.slug,
-        title: thread.title,
-        comments: threadComments.length,
-        roots: threadComments.filter((comment) => comment.parentSourceId === null).length,
-        replies: threadComments.filter((comment) => comment.parentSourceId !== null).length,
-        visible: threadComments.filter((comment) => !comment.hidden).length,
-        hidden: threadComments.filter((comment) => comment.hidden).length,
-      };
-    }),
+    roots,
+    replies,
+    visible,
+    hidden,
+    earliestCreatedAt,
+    latestCreatedAt,
+    perThread,
     normalization: plan.normalization,
     unsupportedComments: 0,
     excludedComments: 0,

@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ImportValidationError, serializeImportCommentV1, validateImportPackageV1 } from '../src/core';
 import {
-  IMPORT_ZIP_MAX_COMPRESSED_BYTES,
+  IMPORT_ZIP_MAX_ARCHIVE_BYTES,
   IMPORT_ZIP_MAX_UNCOMPRESSED_BYTES,
   readImportPackageZip,
   writeImportPackageZip,
 } from '../src/runtime-bun/import-package/zip';
-import { buildPackage, packageDigestOf, sampleComments, type BuiltPackage } from './import-fixture';
+import { type BuiltPackage, buildPackage, packageDigestOf, sampleComments } from './import-fixture';
 
 const encoder = new TextEncoder();
 let cleanupPaths: string[] = [];
@@ -182,8 +182,13 @@ describe('import package zip', () => {
 
   test('rejects declared compressed size above the limit', async () => {
     const entries = baseEntries();
-    entries[0].compressedSize = IMPORT_ZIP_MAX_COMPRESSED_BYTES + 1;
+    entries[0].compressedSize = IMPORT_ZIP_MAX_ARCHIVE_BYTES + 1;
     await expectReject(buildRawZip(entries), 'archive.size-limit');
+  });
+
+  test('rejects an archive whose total bytes exceed the limit', async () => {
+    const oversized = new Uint8Array(IMPORT_ZIP_MAX_ARCHIVE_BYTES + 1);
+    await expectReject(oversized, 'archive.size-limit');
   });
 
   test('rejects declared uncompressed size above the limit', async () => {
@@ -254,6 +259,24 @@ describe('pomment-import skill tools', () => {
     const run = runTool(validateTool, [zipPath]);
     expect(run.exitCode).toBe(0);
     expect(JSON.parse(run.stdout).ok).toBe(true);
+  });
+
+  test('validate.ts rejects an oversized zip before reading it', () => {
+    const zipPath = join(tempDir(), 'oversized.zip');
+    writeFileSync(zipPath, '');
+    truncateSync(zipPath, IMPORT_ZIP_MAX_ARCHIVE_BYTES + 1);
+
+    const run = runTool(validateTool, [zipPath]);
+
+    expect(run.exitCode).toBe(1);
+    const report = JSON.parse(run.stdout);
+    expect(report.ok).toBe(false);
+    expect(report.diagnostics).toEqual([
+      expect.objectContaining({
+        code: 'archive.size-limit',
+        file: 'archive',
+      }),
+    ]);
   });
 
   test('validate.ts rejects an invalid directory with diagnostics', async () => {

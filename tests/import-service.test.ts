@@ -1,12 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  buildImportPreview,
   ConflictError,
-  PommentCore,
-  validateImportPackageV1,
+  IMPORT_MAX_COMMENTS,
+  type ImportPlan,
   type ImportReceipt,
+  PommentCore,
   type Post,
   type StoragePort,
   type Thread,
+  validateImportPackageV1,
 } from '../src/core';
 import { hashEmail } from '../src/core/support/email-hash';
 import { buildPackage } from './import-fixture';
@@ -129,6 +132,70 @@ describe('previewImportPackage', () => {
       updatedAtDefaulted: 2,
       originalContentDefaulted: 2,
     });
+  });
+
+  test('summarizes the maximum supported comment count without argument overflow', async () => {
+    const pkg = await validatedSample();
+    const comment: ImportPlan['comments'][number] = {
+      sourceId: 'scale-comment',
+      threadSourceId: 'scale-thread',
+      parentSourceId: null,
+      name: 'Scale User',
+      email: '',
+      emailHashed: '',
+      website: '',
+      content: 'scale',
+      origContent: 'scale',
+      hidden: false,
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    const comments = new Array<ImportPlan['comments'][number]>(IMPORT_MAX_COMMENTS).fill(comment);
+    const plan: ImportPlan = {
+      threads: [
+        {
+          sourceId: 'scale-thread',
+          slug: 'scale-thread',
+          url: '',
+          title: 'Scale thread',
+          locked: false,
+          amount: IMPORT_MAX_COMMENTS,
+          firstPostAt: 0,
+          latestPostAt: 0,
+        },
+      ],
+      comments,
+      normalization: {
+        websitesCleared: 0,
+        updatedAtDefaulted: 0,
+        originalContentDefaulted: 0,
+      },
+      configFingerprint: 'scale-config',
+      planDigest: 'scale-plan',
+    };
+
+    const preview = buildImportPreview(pkg, plan, { empty: true, alreadyCompleted: false });
+
+    expect(preview.comments).toBe(IMPORT_MAX_COMMENTS);
+    expect(preview.roots).toBe(IMPORT_MAX_COMMENTS);
+    expect(preview.replies).toBe(0);
+    expect(preview.visible).toBe(IMPORT_MAX_COMMENTS);
+    expect(preview.hidden).toBe(0);
+    expect(preview.earliestCreatedAt).toBe(0);
+    expect(preview.latestCreatedAt).toBe(0);
+    expect(preview.perThread).toEqual([
+      {
+        sourceId: 'scale-thread',
+        slug: 'scale-thread',
+        title: 'Scale thread',
+        comments: IMPORT_MAX_COMMENTS,
+        roots: IMPORT_MAX_COMMENTS,
+        replies: 0,
+        visible: IMPORT_MAX_COMMENTS,
+        hidden: 0,
+      },
+    ]);
+    comments.length = 0;
   });
 });
 

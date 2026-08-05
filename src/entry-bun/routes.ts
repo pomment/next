@@ -18,7 +18,7 @@ import {
   UnauthorizedError,
   ValidationError,
 } from '../core/errors';
-import { IMPORT_ZIP_MAX_COMPRESSED_BYTES, readImportPackageZip } from '../runtime-bun/import-package/zip';
+import { IMPORT_ZIP_MAX_ARCHIVE_BYTES, readImportPackageZip } from '../runtime-bun/import-package/zip';
 import { readBytesLimited, readJson, readJsonLimited } from './body';
 import { matchPath } from './params';
 import { type ApiResponse, json, jsonError, jsonSuccess, text } from './responses';
@@ -73,7 +73,7 @@ export function createHandler(
   }
 
   async function readUploadedImportPackage(request: Request): Promise<ValidatedImportPackage> {
-    const bytes = await readBytesLimited(request, IMPORT_ZIP_MAX_COMPRESSED_BYTES + 1);
+    const bytes = await readBytesLimited(request, IMPORT_ZIP_MAX_ARCHIVE_BYTES);
     return validateImportPackageV1(await readImportPackageZip(bytes));
   }
 

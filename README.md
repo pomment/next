@@ -93,6 +93,8 @@ bun run import apply --url https://comments.example.com package.zip
 
 Preview validates the package and returns a summary plus a handle that expires after 15 minutes. Apply consumes the handle and re-uploads the same package, so the digest is rechecked before anything is written. V1 requires an empty target; applying the exact same package again replays as a no-op and returns the existing receipt. The ZIP contains raw private emails (checksummed, unencrypted); protect it like a backup.
 
+A packaged ZIP is limited to 64 MiB; packaging, ZIP validation, CLI, and HTTP upload enforce the same boundary.
+
 ## Implemented Routes
 
 - `GET /api/health`

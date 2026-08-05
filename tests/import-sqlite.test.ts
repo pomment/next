@@ -168,6 +168,62 @@ describe('applyImportPackage with SQLite storage', () => {
 
     rollbackStorage.close();
   });
+
+  test('starts a concurrent transaction after a successful import commits', async () => {
+    const filename = tempDatabase();
+    const storage = new BunSqliteStorage({ filename });
+    const core = new PommentCore({ storage });
+    const pkg = await validateImportPackageV1(await buildPackage({}));
+
+    const importPromise = core.applyImportPackage(pkg);
+    const snapshotPromise = storage.transaction((outer) =>
+      outer.transaction(async (inner) => ({
+        receipt: await inner.getImportReceipt(pkg.packageDigest),
+        threads: await inner.countThreads(),
+        posts: await inner.countPosts(),
+      })),
+    );
+    const [result, snapshot] = await Promise.all([importPromise, snapshotPromise]);
+
+    expect(result.applied).toBe(true);
+    expect(snapshot.receipt?.packageDigest).toBe(pkg.packageDigest);
+    expect(snapshot.threads).toBe(2);
+    expect(snapshot.posts).toBe(3);
+    storage.close();
+  });
+
+  test('does not roll back a concurrent user write when an import fails', async () => {
+    const filename = tempDatabase();
+    const storage = new BunSqliteStorage({ filename });
+    const pkg = await validateImportPackageV1(await buildPackage({}));
+    const failingCore = new PommentCore({ storage: new FailingStorage(storage, 2) });
+    const concurrentCore = new PommentCore({ storage });
+
+    const [importResult, postResult] = await Promise.allSettled([
+      failingCore.applyImportPackage(pkg),
+      concurrentCore.createUserPost({
+        slug: 'concurrent-user',
+        url: 'https://example.com/concurrent-user',
+        title: 'Concurrent user thread',
+        name: 'Concurrent User',
+        email: 'concurrent@example.com',
+        content: 'created while the import was running',
+      }),
+    ]);
+
+    if (importResult.status === 'fulfilled') {
+      throw new Error('expected the sabotaged import to fail');
+    }
+    expect(String(importResult.reason)).toContain('sabotaged appendPost');
+    if (postResult.status === 'rejected') {
+      throw postResult.reason;
+    }
+    expect(postResult.value.content).toBe('created while the import was running');
+    expect(await storage.countThreads()).toBe(1);
+    expect(await storage.countPosts()).toBe(1);
+    expect(await storage.getImportReceipt(pkg.packageDigest)).toBeNull();
+    storage.close();
+  });
 });
 
 class FailingStorage implements StoragePort {

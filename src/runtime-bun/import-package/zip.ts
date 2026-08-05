@@ -1,11 +1,11 @@
 import {
+  type ImportDiagnostic,
   ImportValidationError,
   POMMENT_IMPORT_COMMENTS_PATH,
   POMMENT_IMPORT_MANIFEST_PATH,
-  type ImportDiagnostic,
 } from '../../core';
 
-export const IMPORT_ZIP_MAX_COMPRESSED_BYTES = 64 * 1024 * 1024;
+export const IMPORT_ZIP_MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
 export const IMPORT_ZIP_MAX_UNCOMPRESSED_BYTES = 256 * 1024 * 1024;
 
 export interface ImportPackageFileBytes {
@@ -164,6 +164,12 @@ async function readEntryData(
 }
 
 export async function readImportPackageZip(bytes: Uint8Array): Promise<ImportPackageFileBytes> {
+  if (bytes.byteLength > IMPORT_ZIP_MAX_ARCHIVE_BYTES) {
+    throw archiveError(
+      'archive.size-limit',
+      `archive has ${bytes.byteLength} bytes, above the ${IMPORT_ZIP_MAX_ARCHIVE_BYTES}-byte limit`,
+    );
+  }
   if (bytes.byteLength < EOCD_FIXED_BYTES) {
     throw archiveError('archive.structure', 'archive is truncated');
   }
@@ -243,10 +249,10 @@ export async function readImportPackageZip(bytes: Uint8Array): Promise<ImportPac
     if (compressedSize === MARKER_32 || uncompressedSize === MARKER_32 || localHeaderOffset === MARKER_32) {
       add('archive.zip64', `entry "${name}" uses ZIP64`, name === '' ? undefined : name);
     } else {
-      if (compressedSize > IMPORT_ZIP_MAX_COMPRESSED_BYTES) {
+      if (compressedSize > IMPORT_ZIP_MAX_ARCHIVE_BYTES) {
         add(
           'archive.size-limit',
-          `entry "${name}" declares ${compressedSize} compressed bytes, above the ${IMPORT_ZIP_MAX_COMPRESSED_BYTES} byte limit`,
+          `entry "${name}" declares ${compressedSize} compressed bytes, above the ${IMPORT_ZIP_MAX_ARCHIVE_BYTES}-byte archive limit`,
           name === '' ? undefined : name,
         );
       }
@@ -330,7 +336,14 @@ export async function writeImportPackageZip(files: ImportPackageFileBytes): Prom
     localBytes += LOCAL_FIXED_BYTES + entry.nameBytes.length + entry.data.length;
     centralBytes += CENTRAL_FIXED_BYTES + entry.nameBytes.length;
   }
-  const output = new Uint8Array(localBytes + centralBytes + EOCD_FIXED_BYTES);
+  const archiveBytes = localBytes + centralBytes + EOCD_FIXED_BYTES;
+  if (archiveBytes > IMPORT_ZIP_MAX_ARCHIVE_BYTES) {
+    throw archiveError(
+      'archive.size-limit',
+      `archive has ${archiveBytes} bytes, above the ${IMPORT_ZIP_MAX_ARCHIVE_BYTES}-byte limit`,
+    );
+  }
+  const output = new Uint8Array(archiveBytes);
   const view = new DataView(output.buffer);
   let at = 0;
   const localOffsets: number[] = [];

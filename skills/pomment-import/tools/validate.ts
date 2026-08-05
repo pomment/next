@@ -1,14 +1,18 @@
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
+  type ImportDiagnostic,
+  type ImportDiagnosticFile,
   ImportValidationError,
   POMMENT_IMPORT_COMMENTS_PATH,
   POMMENT_IMPORT_MANIFEST_PATH,
   validateImportPackageV1,
-  type ImportDiagnostic,
-  type ImportDiagnosticFile,
 } from '../../../src/core';
-import { readImportPackageZip, type ImportPackageFileBytes } from '../../../src/runtime-bun/import-package/zip';
+import {
+  IMPORT_ZIP_MAX_ARCHIVE_BYTES,
+  type ImportPackageFileBytes,
+  readImportPackageZip,
+} from '../../../src/runtime-bun/import-package/zip';
 
 interface ValidationReport {
   ok: boolean;
@@ -52,6 +56,15 @@ async function readInput(target: string): Promise<ImportPackageFileBytes> {
   }
   if (stats.isDirectory()) {
     return readDirectoryFiles(target);
+  }
+  if (stats.size > IMPORT_ZIP_MAX_ARCHIVE_BYTES) {
+    throw new ImportValidationError([
+      {
+        code: 'archive.size-limit',
+        file: 'archive',
+        message: `archive has ${stats.size} bytes, above the ${IMPORT_ZIP_MAX_ARCHIVE_BYTES}-byte limit`,
+      },
+    ]);
   }
   return readImportPackageZip(new Uint8Array(await Bun.file(target).arrayBuffer()));
 }

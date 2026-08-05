@@ -1,18 +1,19 @@
 import { Database } from 'bun:sqlite';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Post } from '../../core/domain/post';
 import type { Thread } from '../../core/domain/thread';
+import { ServiceUnavailableError } from '../../core/errors';
 import type { ImportReceipt } from '../../core/import/receipt';
 import type { StoragePort } from '../../core/ports/storage';
-import { ServiceUnavailableError } from '../../core/errors';
-import { schemaSql, POMMENT_SCHEMA_VERSION } from './schema';
 import {
-  importReceiptFromRow,
-  postFromRow,
-  threadFromRow,
   type ImportReceiptRow,
+  importReceiptFromRow,
   type PostRow,
+  postFromRow,
   type ThreadRow,
+  threadFromRow,
 } from './rows';
+import { POMMENT_SCHEMA_VERSION, schemaSql } from './schema';
 
 export interface BunSqliteStorageOptions {
   filename: string;
@@ -20,7 +21,8 @@ export interface BunSqliteStorageOptions {
 
 export class BunSqliteStorage implements StoragePort {
   private readonly db: Database;
-  private transactionDepth = 0;
+  private readonly transactionContext = new AsyncLocalStorage<{ active: boolean }>();
+  private transactionQueue: Promise<void> = Promise.resolve();
 
   constructor(options: BunSqliteStorageOptions) {
     this.db = new Database(options.filename, { create: true });
@@ -38,24 +40,37 @@ export class BunSqliteStorage implements StoragePort {
   }
 
   async transaction<T>(fn: (storage: StoragePort) => Promise<T>): Promise<T> {
-    if (this.transactionDepth > 0) {
+    const inheritedContext = this.transactionContext.getStore();
+    if (inheritedContext?.active) {
       return fn(this);
     }
 
-    this.db.exec('BEGIN IMMEDIATE');
-    this.transactionDepth++;
+    const previous = this.transactionQueue;
+    const next = Promise.withResolvers<void>();
+    this.transactionQueue = next.promise;
+    await previous;
+
+    const context = { active: true };
+    let transactionStarted = false;
     try {
-      const result = await fn(this);
-      this.transactionDepth--;
+      this.db.exec('BEGIN IMMEDIATE');
+      transactionStarted = true;
+      const result = await this.transactionContext.run(context, () => fn(this));
+      context.active = false;
       this.db.exec('COMMIT');
+      transactionStarted = false;
       return result;
     } catch (error) {
-      this.transactionDepth--;
-      this.db.exec('ROLLBACK');
+      context.active = false;
+      if (transactionStarted) {
+        this.db.exec('ROLLBACK');
+      }
       if (error instanceof Error && error.message.includes('backup import is in progress')) {
         throw new ServiceUnavailableError('backup import is in progress');
       }
       throw error;
+    } finally {
+      next.resolve();
     }
   }
 

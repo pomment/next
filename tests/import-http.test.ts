@@ -13,7 +13,7 @@ import {
 } from '../src/core';
 import { createHandler, IMPORT_HANDLE_TTL_MS } from '../src/entry-bun/routes';
 import { MemoryAdminAuthStore } from '../src/runtime-bun';
-import { writeImportPackageZip } from '../src/runtime-bun/import-package/zip';
+import { IMPORT_ZIP_MAX_ARCHIVE_BYTES, writeImportPackageZip } from '../src/runtime-bun/import-package/zip';
 import { buildPackage } from './import-fixture';
 
 const origin = 'https://admin.example.com';
@@ -206,6 +206,28 @@ describe('import HTTP routes', () => {
     expect(envelope.data.preview.threads).toBe(2);
     expect(envelope.data.preview.comments).toBe(3);
     expect(envelope.data.preview.target).toEqual({ empty: true, alreadyCompleted: false });
+  });
+
+  test('enforces the whole-archive upload limit exactly', async () => {
+    const handler = setup();
+    const cookie = await login(handler);
+    const body = new Uint8Array([0]);
+
+    const oversized = await handler(
+      adminPost('/api/admin/import/preview', cookie, body, {
+        'content-length': String(IMPORT_ZIP_MAX_ARCHIVE_BYTES + 1),
+      }),
+    );
+    expect(oversized.status).toBe(413);
+
+    const atLimit = await handler(
+      adminPost('/api/admin/import/preview', cookie, body, {
+        'content-length': String(IMPORT_ZIP_MAX_ARCHIVE_BYTES),
+      }),
+    );
+    expect(atLimit.status).toBe(400);
+    const envelope = (await atLimit.json()) as Envelope<null>;
+    expect(envelope.diagnostics?.[0].code).toBe('archive.structure');
   });
 
   test('rejects apply without a handle or with an unknown handle', async () => {
