@@ -1,3 +1,4 @@
+#!/usr/bin/env bun
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
@@ -7,12 +8,12 @@ import {
   POMMENT_IMPORT_COMMENTS_PATH,
   POMMENT_IMPORT_MANIFEST_PATH,
   validateImportPackageV1,
-} from '../../../src/core';
+} from '../schema/import-package-v1';
 import {
   IMPORT_ZIP_MAX_ARCHIVE_BYTES,
   type ImportPackageFileBytes,
   readImportPackageZip,
-} from '../../../src/runtime-bun/import-package/zip';
+} from './zip';
 
 interface ValidationReport {
   ok: boolean;
@@ -24,7 +25,7 @@ interface ValidationReport {
 
 function usage(): never {
   console.error(
-    'usage: bun run skills/pomment-import/tools/validate.ts <working-directory-or-zip> [--report <out.json>]',
+    'usage: bun run tools/validate.ts <working-directory-or-zip> [--report <out.json>]',
   );
   process.exit(2);
 }

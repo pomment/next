@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'bun:test';
 import {
   POMMENT_IMPORT_COMMENTS_PATH,
@@ -86,5 +87,40 @@ describe('JSON Schema freshness', () => {
 
     expect(schema.properties?.author?.properties?.kind?.const).toBe('commenter');
     expect(schema.properties?.moderation?.enum).toEqual(['visible', 'hidden']);
+  });
+});
+
+describe('vendored skill modules stay in sync with core', () => {
+  const pairs: Array<readonly [string, string]> = [
+    ['src/core/import/v1.ts', 'skills/pomment-import/schema/import-package-v1.ts'],
+    ['src/core/support/website.ts', 'skills/pomment-import/schema/website.ts'],
+    ['src/runtime-bun/import-package/zip.ts', 'skills/pomment-import/tools/zip.ts'],
+  ];
+
+  function codeBody(path: string): string {
+    const lines = readFileSync(path, 'utf8').split('\n');
+    const body: string[] = [];
+    let inImport = false;
+    for (const line of lines) {
+      if (line.startsWith('import ')) {
+        inImport = true;
+      }
+      if (inImport) {
+        if (line.includes(" from '")) {
+          inImport = false;
+        }
+        continue;
+      }
+      if (line !== '' && !line.trimStart().startsWith('//')) {
+        body.push(line);
+      }
+    }
+    return body.join('\n');
+  }
+
+  test('each vendored copy is byte-identical to its core source', () => {
+    for (const [source, vendored] of pairs) {
+      expect(codeBody(vendored)).toBe(codeBody(source));
+    }
   });
 });

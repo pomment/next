@@ -1,3 +1,4 @@
+#!/usr/bin/env bun
 import { existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
@@ -15,15 +16,15 @@ import {
   type ImportDiagnostic,
   type PommentImportCommentV1,
   type PommentImportManifestV1,
-} from '../../../src/core';
-import { writeImportPackageZip } from '../../../src/runtime-bun/import-package/zip';
+} from '../schema/import-package-v1';
+import { writeImportPackageZip } from './zip';
 
 const encoder = new TextEncoder();
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 function usage(): never {
   console.error(
-    'usage: bun run skills/pomment-import/tools/package.ts <working-directory> --output <package.zip> [--force]',
+    'usage: bun run tools/package.ts <working-directory> --output <package.zip> [--force]',
   );
   process.exit(2);
 }

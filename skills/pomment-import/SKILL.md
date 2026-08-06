@@ -47,6 +47,8 @@ bun run skills/pomment-import/tools/validate.ts <package.zip> --report <validati
 
 `validate.ts` performs package-local validation only, prints machine-readable diagnostics, and exits non-zero on any error, count mismatch, unsupported/excluded comment, or non-canonical input. `package.ts` validates, canonicalizes, recomputes counts/checksums, and writes a deterministic ZIP; it refuses to overwrite an unrelated existing output without an explicit local overwrite flag. Neither tool accepts a Pomment URL or database path, and neither can import.
 
+The skill directory is self-contained: every script and module imports only files inside this directory, so it can be copied anywhere with Bun installed. From a copied directory, run the same commands as `bun run tools/validate.ts …`; from the repository root, use the `skills/pomment-import/tools/…` paths above.
+
 ## Source-format guides
 
 Read the guide matching your input before writing the converter:
@@ -59,7 +61,7 @@ Read the guide matching your input before writing the converter:
 
 ## Schema and example
 
-- `schema/import-package-v1.ts` — runtime validators, canonical serializers, and types (re-exported from core; the single source of truth).
+- `schema/import-package-v1.ts`, `schema/website.ts`, `tools/zip.ts` — runtime validators, canonical serializers, types, and ZIP I/O. These are vendored copies of the core import-package modules so the skill never imports outside its own directory.
 - `schema/manifest-v1.schema.json`, `schema/comment-v1.schema.json` — JSON Schema (draft 2020-12) for editor/tooling aid only.
 - `examples/minimal/` — a real conformance fixture (one thread, one root comment, one reply) showing exact canonical shape.
 
