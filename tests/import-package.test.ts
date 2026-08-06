@@ -176,9 +176,7 @@ describe('validateImportPackageV1', () => {
   test('rejects non-zero unsupported or excluded counts', async () => {
     const unsupported = await buildPackage({
       mutateManifest: (m) => {
-        // deliberate invalid values to prove the ready-to-import gate
-        const counts: { unsupportedComments: number; excludedComments: number } = m.counts;
-        counts.unsupportedComments = 1;
+        m.counts.unsupportedComments = 1;
         m.source.commentCount = m.counts.comments + 1;
       },
     });
@@ -186,8 +184,7 @@ describe('validateImportPackageV1', () => {
 
     const excluded = await buildPackage({
       mutateManifest: (m) => {
-        const counts: { unsupportedComments: number; excludedComments: number } = m.counts;
-        counts.excludedComments = 2;
+        m.counts.excludedComments = 2;
         m.source.commentCount = m.counts.comments + 2;
       },
     });

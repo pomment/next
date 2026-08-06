@@ -23,9 +23,7 @@ const encoder = new TextEncoder();
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 function usage(): never {
-  console.error(
-    'usage: bun run tools/package.ts <working-directory> --output <package.zip> [--force]',
-  );
+  console.error('usage: bun run tools/package.ts <working-directory> --output <package.zip> [--force]');
   process.exit(2);
 }
 
@@ -148,7 +146,10 @@ async function main(): Promise<void> {
       format: manifest.format,
       version: manifest.version,
       generator: manifest.generator,
-      source: { format: manifest.source.format, commentCount: comments.length },
+      source: {
+        format: manifest.source.format,
+        commentCount: comments.length + manifest.counts.unsupportedComments + manifest.counts.excludedComments,
+      },
       counts: {
         threads: threads.length,
         comments: comments.length,

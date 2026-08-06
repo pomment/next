@@ -335,6 +335,28 @@ describe('pomment-import skill tools', () => {
     expect(JSON.parse(validateRun.stdout).packageDigest).toBe(summary.packageDigest);
   });
 
+  test('package.ts preserves source reconciliation in non-importable diagnostics', async () => {
+    const workDir = tempDir();
+    const outDir = tempDir();
+    const built = await buildPackage({
+      mutateManifest: (manifest) => {
+        manifest.counts.unsupportedComments = 2;
+        manifest.counts.excludedComments = 1;
+        manifest.source.commentCount = manifest.counts.comments + 3;
+      },
+    });
+    writeWorkingDir(workDir, built);
+
+    const packaged = runTool(packageTool, [workDir, '--output', join(outDir, 'package.zip')]);
+
+    expect(packaged.exitCode).toBe(1);
+    const report = JSON.parse(packaged.stdout);
+    expect(report.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).toEqual([
+      'counts.unsupported',
+      'counts.excluded',
+    ]);
+  });
+
   test('package.ts refuses to overwrite without --force', async () => {
     const workDir = tempDir();
     const built = await buildPackage({});

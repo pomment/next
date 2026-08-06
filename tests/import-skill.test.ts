@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, extname, join, resolve, sep } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import {
   POMMENT_IMPORT_COMMENTS_PATH,
@@ -21,6 +22,17 @@ interface JsonSchemaNode {
 
 const exampleDir = 'skills/pomment-import/examples/minimal';
 const schemaDir = 'skills/pomment-import/schema';
+const skillDir = resolve('skills/pomment-import');
+const scriptExtensions: Record<string, true> = {
+  '.cjs': true,
+  '.cts': true,
+  '.js': true,
+  '.jsx': true,
+  '.mjs': true,
+  '.mts': true,
+  '.ts': true,
+  '.tsx': true,
+};
 
 function sortedKeys(node: JsonSchemaNode | undefined): string[] {
   return Object.keys(node?.properties ?? {}).sort();
@@ -33,6 +45,19 @@ function sortedValues(values: readonly string[]): string[] {
 async function readSchema(name: string): Promise<JsonSchemaNode> {
   const parsed: unknown = await Bun.file(`${schemaDir}/${name}`).json();
   return parsed as JsonSchemaNode;
+}
+
+function scriptFiles(directory: string): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...scriptFiles(path));
+    } else if (entry.isFile() && scriptExtensions[extname(entry.name)]) {
+      files.push(path);
+    }
+  }
+  return files;
 }
 
 describe('examples/minimal', () => {
@@ -87,6 +112,25 @@ describe('JSON Schema freshness', () => {
 
     expect(schema.properties?.author?.properties?.kind?.const).toBe('commenter');
     expect(schema.properties?.moderation?.enum).toEqual(['visible', 'hidden']);
+  });
+});
+
+describe('self-contained skill', () => {
+  test('imports no external packages or files', () => {
+    const transpiler = new Bun.Transpiler({ loader: 'ts' });
+    for (const file of scriptFiles(skillDir)) {
+      for (const dependency of transpiler.scan(readFileSync(file, 'utf8')).imports) {
+        const specifier = dependency.path;
+        const target = resolve(dirname(file), specifier);
+        const insideSkill = specifier.startsWith('.') && target.startsWith(`${skillDir}${sep}`);
+        const runtimeBuiltin = specifier.startsWith('node:') || specifier.startsWith('bun:');
+        expect({ file, specifier, allowed: insideSkill || runtimeBuiltin }).toEqual({
+          file,
+          specifier,
+          allowed: true,
+        });
+      }
+    }
   });
 });
 

@@ -28,8 +28,8 @@ export interface PommentImportManifestV1 {
   counts: {
     threads: number;
     comments: number;
-    unsupportedComments: 0;
-    excludedComments: 0;
+    unsupportedComments: number;
+    excludedComments: number;
   };
   comments: {
     path: typeof POMMENT_IMPORT_COMMENTS_PATH;
@@ -464,8 +464,8 @@ function validateManifestValue(
     counts: {
       threads: countThreads as number,
       comments: countComments as number,
-      unsupportedComments: countUnsupported as 0,
-      excludedComments: countExcluded as 0,
+      unsupportedComments: countUnsupported as number,
+      excludedComments: countExcluded as number,
     },
     comments: { path: commentsPath as typeof POMMENT_IMPORT_COMMENTS_PATH, sha256: commentsSha256 as string },
     threads,

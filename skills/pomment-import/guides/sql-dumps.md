@@ -2,13 +2,22 @@
 
 Use this when the export is a `.sql` dump (MySQL/MariaDB, PostgreSQL, SQLite dump, etc.).
 
-## Rules
+## Threat model
 
-1. **Never regex-parse the dump.** Arbitrary SQL (quoting, escapes, multi-row inserts, stored procedures, encodings) defeats text processing.
-2. **Never execute the dump against Pomment** or any non-disposable database. It is a foreign artifact of unknown provenance.
-3. **Restore into a disposable local database of the matching engine and version** (MySQL dump -> local throwaway MySQL/MariaDB container; PostgreSQL dump -> throwaway PostgreSQL; SQLite dump -> `sqlite3 copy.db < dump.sql`). Record the engine, version, and how the disposable instance was created.
-4. **Then treat it as a database source**: inspect schemas/tables/foreign keys, query in pages with a stable key, and follow the same counting and reconciliation rules as the SQLite guide (read = emitted + rejected + unsupported).
-5. **Handle partial dumps.** If the dump lacks schema (`CREATE TABLE`) or some tables, reconstruct only what is documented and stop-and-report on anything you cannot establish.
-6. **Encoding matters.** Detect the dump's charset (often declared in the header) and confirm round-trips on sampled non-ASCII rows before bulk conversion; mojibake in the package is a validation failure you caused.
-7. Count rows per restored table with SQL, and report every table/column you did not map.
-8. Drop the disposable database when done; the final report lists the dump's SHA-256, not any live connection.
+Treat every SQL dump as attacker-controlled program text. A disposable database protects the target dataset, not the workstation: database engines can expose filesystem, extension/plugin, process, network, or privileged administrative features. Never restore or execute the dump, including inside a local container or temporary database.
+
+## Required extraction model
+
+1. **The parser is the extractor, not a firewall.** Tokenize and parse the dump into a deliberately narrow data AST, then build source rows only from that AST. Never pass the original text or reconstructed statements to a database engine.
+2. **Remain dependency-free.** Parser and converter code may use only ECMAScript/Web APIs, Bun or `node:` built-ins, and relative modules within this skill directory. Do not add an npm package to obtain broader SQL support.
+3. **Parse lexically, never with regex.** The lexer must distinguish identifiers, quoted identifiers, strings and dialect escapes, numbers, punctuation, line/block comments, and statement boundaries. It must track byte offsets and line/column locations for diagnostics.
+4. **Consume the complete input.** Every non-whitespace byte must belong to a recognized token and statement. Unknown tokens, trailing fragments, unsupported encodings, invalid escapes, excessive nesting, oversized tokens/files, or premature EOF are hard errors.
+5. **Use a statement allowlist.** A dialect-specific parser may recognize schema metadata and dump scaffolding such as `CREATE TABLE`, exact session settings, transactions, locks, or `DROP TABLE IF EXISTS` without applying them. Data may come only from explicitly supported literal forms such as `INSERT INTO … VALUES (…)` or a fully implemented PostgreSQL `COPY … FROM STDIN` block.
+6. **Allow literal value nodes only.** Accepted row values must be null, boolean, finite numeric, string, or an explicitly supported byte literal. Reject expressions, function calls, variables, subqueries, default expressions, and computed values.
+7. **Treat executable comments as code.** MySQL/MariaDB `/*! … */` and optimizer/version directives are not ordinary comments. Parse their bodies and allow only specifically modeled inert session metadata; otherwise reject them.
+8. **Reject executable or ambiguous statement classes.** This includes `DELETE`, `UPDATE`, `REPLACE`, `TRUNCATE`, `MERGE`, `LOAD DATA`, file/program forms of `COPY`, `SELECT … INTO/OUTFILE`, `ATTACH`, procedures, functions, triggers, events, plugins, UDFs, dynamic SQL, and client shell/meta commands.
+9. **Inventory from the AST.** Report every statement kind, table, declared column, insert column list, row count, ignored scaffolding node, and rejection. Reconcile `read = emitted + rejected + unsupported + excluded`.
+10. **Do not hand-parse opaque field values.** A SQL string containing PHP serialization, JSON, XML, or another embedded format remains an opaque string until a separate trusted, dependency-free decoder handles that format. Optional uncertain fields must remain empty and be reported.
+11. **Fail closed when the subset is insufficient.** Do not broaden the grammar during a live conversion merely to make one dump pass. Stop and request a JSON/CSV export, a read-only database copy prepared outside this skill, or a separately reviewed dialect extension with adversarial fixtures.
+
+An AST approach is intentionally not a full SQL implementation. Its safety property comes from never executing SQL and rejecting syntax outside the reviewed data-only subset, not from recognizing every valid statement a database engine accepts.
