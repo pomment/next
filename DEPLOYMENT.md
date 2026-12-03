@@ -111,7 +111,7 @@ Do not proxy an untrusted client-supplied `X-Real-IP` unchanged.
 Back up the database, update the root-owned application tree, rebuild the UI, and restart:
 
 ```sh
-sudo /usr/local/bin/bun run --cwd /opt/pomment-next backup export --db /var/lib/pomment-next/pomment.db --output /root/pomment-backup.jsonl.gz
+sudo /usr/local/bin/bun run --cwd /opt/pomment-next backup export --db /var/lib/pomment-next/pomment.db --output /root/pomment-backup
 sudo git -C /opt/pomment-next pull --ff-only
 sudo /usr/local/bin/bun install --cwd /opt/pomment-next --frozen-lockfile
 sudo /usr/local/bin/bun run --cwd /opt/pomment-next build

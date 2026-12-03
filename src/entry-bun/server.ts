@@ -2,7 +2,6 @@ import { extname, join, resolve, sep } from 'node:path';
 import { AdminAuth, PommentCore } from '../core';
 import {
   BunAdminPasswordVerifier,
-  BunSqliteBackupImportService,
   BunSqliteStorage,
   MemoryAdminAuthStore,
   RecaptchaCaptchaPort,
@@ -30,7 +29,6 @@ if (Bun.env.POMMENT_RECAPTCHA_ENABLED === 'true' && !recaptchaSecret) {
 }
 
 const storage = new BunSqliteStorage({ filename: databasePath });
-const backupImport = new BunSqliteBackupImportService(databasePath);
 const core = new PommentCore({
   storage,
   captcha: recaptchaEnabled && recaptchaSecret
@@ -58,7 +56,7 @@ const handler = withPublicCors(
     adminAuth,
     adminOrigin,
     secureAdminCookie,
-    backupImport,
+    backupRestore: storage,
     onAdminAuthEvent: (event, clientIp) => {
       console.log(JSON.stringify({ scope: 'admin-auth', event, clientIp }));
     },

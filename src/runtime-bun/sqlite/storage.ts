@@ -1,8 +1,8 @@
 import { Database } from 'bun:sqlite';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { BackupData, BackupRestorePort, BackupRestoreResult } from '../../core/backup';
 import type { Post } from '../../core/domain/post';
 import type { Thread } from '../../core/domain/thread';
-import { ServiceUnavailableError } from '../../core/errors';
 import type { ImportReceipt } from '../../core/import/receipt';
 import type { StoragePort } from '../../core/ports/storage';
 import {
@@ -19,7 +19,7 @@ export interface BunSqliteStorageOptions {
   filename: string;
 }
 
-export class BunSqliteStorage implements StoragePort {
+export class BunSqliteStorage implements StoragePort, BackupRestorePort {
   private readonly db: Database;
   private readonly transactionContext = new AsyncLocalStorage<{ active: boolean }>();
   private transactionQueue: Promise<void> = Promise.resolve();
@@ -65,13 +65,67 @@ export class BunSqliteStorage implements StoragePort {
       if (transactionStarted) {
         this.db.exec('ROLLBACK');
       }
-      if (error instanceof Error && error.message.includes('backup import is in progress')) {
-        throw new ServiceUnavailableError('backup import is in progress');
-      }
       throw error;
     } finally {
       next.resolve();
     }
+  }
+
+  async replaceAll({ threads, posts }: BackupData): Promise<BackupRestoreResult> {
+    return this.transaction(async () => {
+      this.db.exec(`
+        DELETE FROM posts;
+        DELETE FROM threads;
+        DELETE FROM pomment_import_receipts;
+        DELETE FROM sqlite_sequence WHERE name IN ('threads', 'posts');
+      `);
+      const insertThread = this.db.query(`
+        INSERT INTO threads (id, slug, url, title, first_post_at, latest_post_at, amount, locked)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const insertPost = this.db.query(`
+        INSERT INTO posts (
+          id, thread_id, name, email, email_hashed, website, parent, content,
+          hidden, by_admin, receive_email, edit_key, created_at, updated_at,
+          orig_content, avatar, rating
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const thread of threads) {
+        insertThread.run(
+          thread.id,
+          thread.slug,
+          thread.url,
+          thread.title,
+          thread.firstPostAt,
+          thread.latestPostAt,
+          thread.amount,
+          thread.locked ? 1 : 0,
+        );
+      }
+      for (const post of posts) {
+        insertPost.run(
+          post.id,
+          post.threadId,
+          post.name,
+          post.email,
+          post.emailHashed,
+          post.website,
+          post.parent,
+          post.content,
+          post.hidden ? 1 : 0,
+          post.byAdmin ? 1 : 0,
+          post.receiveEmail ? 1 : 0,
+          post.editKey,
+          post.createdAt,
+          post.updatedAt,
+          post.origContent,
+          post.avatar,
+          post.rating,
+        );
+      }
+      return { threadCount: threads.length, postCount: posts.length };
+    });
   }
 
   async getThreadById(id: number): Promise<Thread | null> {

@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
+import { BACKUP_POSTS_FILE, BACKUP_THREADS_FILE, type BackupRestoreResult, parseBackup } from '../core';
+import { exportBunSqliteBackup } from '../runtime-bun';
 import type { ApiResponse } from './responses';
-import type { BackupImportSession, CompleteBackupImportResult, StartBackupImportResult } from '../core';
-import { exportBunSqliteBackup, scanBunBackup } from '../runtime-bun';
 
 const [command, ...args] = Bun.argv.slice(2);
 
@@ -12,14 +12,8 @@ try {
     case 'export':
       await exportCommand(args);
       break;
-    case 'verify':
-      await verifyCommand(args);
-      break;
-    case 'import':
-      await importCommand(args);
-      break;
-    case 'abort':
-      await abortCommand(args);
+    case 'restore':
+      await restoreCommand(args);
       break;
     default:
       throw new Error(usage());
@@ -32,98 +26,39 @@ try {
 async function exportCommand(args: string[]): Promise<void> {
   const parsed = parseArgs(args, ['db', 'output']);
   const databasePath = requiredOption(parsed, 'db');
-  const outputPath = requiredOption(parsed, 'output');
+  const outputDirectory = requiredOption(parsed, 'output');
   if (parsed.positionals.length !== 0) throw new Error(usage());
-  const packageJson = (await Bun.file(new URL('../../package.json', import.meta.url)).json()) as { version: string };
-  const result = await exportBunSqliteBackup({ databasePath, outputPath, generatorVersion: packageJson.version });
-  console.log(JSON.stringify({ outputPath, manifest: result.manifest, trailer: result.trailer }, null, 2));
+  const result = await exportBunSqliteBackup({ databasePath, outputDirectory });
+  console.log(JSON.stringify({ outputDirectory, ...result }, null, 2));
 }
 
-async function verifyCommand(args: string[]): Promise<void> {
-  const parsed = parseArgs(args, []);
-  if (parsed.positionals.length !== 1) throw new Error(usage());
-  const result = await scanBunBackup(parsed.positionals[0]);
-  printWarnings(result.warnings);
-  console.log(JSON.stringify({ manifest: result.manifest, trailer: result.trailer }, null, 2));
-}
-
-async function importCommand(args: string[]): Promise<void> {
+async function restoreCommand(args: string[]): Promise<void> {
   const parsed = parseArgs(args, ['url'], ['insecure']);
   if (parsed.positionals.length !== 1) throw new Error(usage());
-  const path = parsed.positionals[0];
+  const directory = parsed.positionals[0];
   const target = targetUrl(requiredOption(parsed, 'url'), parsed.flags.has('insecure'));
-  const verified = await scanBunBackup(path);
-  printWarnings(verified.warnings);
-
-  const cookie = await login(target);
-  const session = await api<StartBackupImportResult>(target, cookie, '/api/admin/backup/import', {
-    method: 'POST',
-    body: JSON.stringify({ manifest: verified.manifest, sha256: verified.trailer.sha256 }),
-    headers: { 'content-type': 'application/json' },
-  });
-  if (session.status === 'complete') {
-    console.log(JSON.stringify({ status: 'complete', importId: session.id }));
-    return;
-  }
-
-  let sequence = 0;
-  let lines: string[] = [];
-  let bytes = 0;
-  const flush = async (): Promise<void> => {
-    if (lines.length === 0) return;
-    const body = new TextEncoder().encode(`${lines.join('\n')}\n`);
-    if (sequence >= session.nextSequence) {
-      const digest = createHash('sha256').update(body).digest('hex');
-      await api(target, cookie, `/api/admin/backup/import/${session.id}/batches/${sequence}`, {
-        method: 'PUT',
-        body,
-        headers: {
-          'content-type': 'application/x-ndjson; charset=utf-8',
-          'x-pomment-batch-sha256': digest,
-        },
-      });
-      process.stderr.write(`Uploaded batch ${sequence + 1}\n`);
-    }
-    sequence++;
-    lines = [];
-    bytes = 0;
-  };
-
-  await scanBunBackup(path, {
-    onDataRecord: async (_record, line) => {
-      const lineBytes = Buffer.byteLength(line, 'utf8') + 1;
-      if (lineBytes > session.maxRecordBytes) throw new Error('Backup contains a record larger than the target limit');
-      if (
-        lines.length > 0 &&
-        (lines.length >= session.maxRecordsPerBatch || bytes + lineBytes > session.maxBytesPerBatch)
-      ) {
-        await flush();
-      }
-      lines.push(line);
-      bytes += lineBytes;
-    },
-  });
-  await flush();
-
-  const completed = await api<CompleteBackupImportResult>(
-    target,
-    cookie,
-    `/api/admin/backup/import/${session.id}/complete`,
-    { method: 'POST' },
+  const threads = await readBackupFile(join(directory, BACKUP_THREADS_FILE));
+  const posts = await readBackupFile(join(directory, BACKUP_POSTS_FILE));
+  const data = parseBackup(threads, posts);
+  console.error(
+    `Replacing all data on ${target.origin} with ${data.threads.length} threads and ${data.posts.length} posts`,
   );
-  printWarnings(completed.warnings);
-  console.log(JSON.stringify(completed, null, 2));
+
+  const cookie = await login(target);
+  const form = new FormData();
+  form.append('threads', new Blob([threads]), BACKUP_THREADS_FILE);
+  form.append('posts', new Blob([posts]), BACKUP_POSTS_FILE);
+  const result = await api<BackupRestoreResult>(target, cookie, '/api/admin/backup/restore', {
+    method: 'POST',
+    body: form,
+  });
+  console.log(JSON.stringify(result, null, 2));
 }
 
-async function abortCommand(args: string[]): Promise<void> {
-  const parsed = parseArgs(args, ['url'], ['insecure']);
-  if (parsed.positionals.length !== 0) throw new Error(usage());
-  const target = targetUrl(requiredOption(parsed, 'url'), parsed.flags.has('insecure'));
-  const cookie = await login(target);
-  const session = await api<BackupImportSession | null>(target, cookie, '/api/admin/backup/import');
-  if (!session) throw new Error('No backup import is in progress');
-  await api(target, cookie, `/api/admin/backup/import/${session.id}`, { method: 'DELETE' });
-  console.log(JSON.stringify({ aborted: session.id }));
+async function readBackupFile(path: string): Promise<string> {
+  const file = Bun.file(path);
+  if (!(await file.exists())) throw new Error(`Missing ${path}`);
+  return file.text();
 }
 
 interface ParsedArgs {
@@ -216,18 +151,10 @@ async function api<T>(target: URL, cookie: string, path: string, init: RequestIn
   return envelope.data;
 }
 
-function printWarnings(warnings: Array<{ type: string; count: number; threadIds: number[] }>): void {
-  for (const warning of warnings) {
-    console.error(
-      `Warning: ${warning.type} mismatch in ${warning.count} thread(s); examples: ${warning.threadIds.join(', ')}`,
-    );
-  }
-}
-
 function usage(): string {
   return `Usage:
-  bun run backup export --db <database> --output <backup.jsonl.gz>
-  bun run backup verify <backup.jsonl.gz>
-  bun run backup import --url <origin> [--insecure] <backup.jsonl.gz>
-  bun run backup abort --url <origin> [--insecure]`;
+  bun run backup export --db <database> --output <directory>
+  bun run backup restore --url <origin> [--insecure] <directory>
+
+restore replaces ALL threads and posts on the target with <directory>/${BACKUP_THREADS_FILE} and <directory>/${BACKUP_POSTS_FILE}.`;
 }

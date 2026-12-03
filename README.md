@@ -71,16 +71,16 @@ Missing or invalid auth configuration fails closed with HTTP 503 for admin route
 
 ## Backup And Restore
 
-Backups contain all persisted thread and post fields, including private email and edit-key data. The `.jsonl.gz` file is checksummed but not encrypted; protect it as sensitive data.
+A backup is a directory with two plain JSONL files: `threads.jsonl` (one thread per line) and `posts.jsonl` (one post per line, with its `threadId`). They contain every stored field, including private emails and edit keys; protect them as sensitive data.
 
 ```sh
-bun run backup export --db pomment.db --output backup.jsonl.gz
-bun run backup verify backup.jsonl.gz
-bun run backup import --url https://comments.example.com backup.jsonl.gz
-bun run backup abort --url https://comments.example.com
+bun run backup export --db pomment.db --output backup/
+bun run backup restore --url https://comments.example.com backup/
 ```
 
-Export reads a consistent SQLite snapshot in a single transaction and streams canonical JSONL through gzip. The output path is overwritten directly and must not be the database path. Import verifies the complete file locally before logging in, uploads authenticated resumable batches to an empty target, and verifies the restored data again before completion. Public and admin data routes return HTTP 503 while an import is incomplete; authentication, health, and backup routes remain available. Plain HTTP targets require the explicit `--insecure` flag.
+Export reads both files from one consistent SQLite snapshot and overwrites them if they exist. Restore checks the files locally, prompts for the admin password, and uploads both files in one request. The server **replaces all threads and posts** (and clears comment-import receipts) in a single transaction, keeping the IDs from the files; if the files are invalid, nothing changes. Plain HTTP targets require the explicit `--insecure` flag.
+
+The upload is a multipart form with `threads` and `posts` file fields sent to `POST /api/admin/backup/restore`, subject to Bun's default 128 MiB request limit.
 
 ## Comment Import
 
@@ -108,11 +108,7 @@ A packaged ZIP is limited to 64 MiB; packaging, ZIP validation, CLI, and HTTP up
 - `POST /api/admin/login`
 - `POST /api/admin/logout`
 - `GET /api/admin/health`
-- `GET /api/admin/backup/import`
-- `POST /api/admin/backup/import`
-- `PUT /api/admin/backup/import/:id/batches/:sequence`
-- `POST /api/admin/backup/import/:id/complete`
-- `DELETE /api/admin/backup/import/:id`
+- `POST /api/admin/backup/restore`
 - `POST /api/admin/import/preview`
 - `POST /api/admin/import/apply`
 - `GET /api/admin/thread/list`

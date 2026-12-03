@@ -1,12 +1,11 @@
-import type {
-  AdminAuth,
-  BackupImportPort,
-  ImportDiagnostic,
-  PommentCore,
-  StartBackupImportInput,
-  ValidatedImportPackage,
+import type { AdminAuth, BackupRestorePort, ImportDiagnostic, PommentCore, ValidatedImportPackage } from '../core';
+import {
+  BACKUP_POSTS_FILE,
+  BACKUP_THREADS_FILE,
+  ImportValidationError,
+  parseBackup,
+  validateImportPackageV1,
 } from '../core';
-import { ImportValidationError, validateImportPackageV1 } from '../core';
 import type { AdminEditPostInput, CreateAdminPostInput, CreateUserPostInput } from '../core/domain/post';
 import type { UpdateThreadInput } from '../core/domain/thread';
 import {
@@ -42,7 +41,7 @@ export interface HandlerOptions {
   adminAuth?: AdminAuth;
   adminOrigin?: string;
   secureAdminCookie?: boolean;
-  backupImport?: BackupImportPort;
+  backupRestore?: BackupRestorePort;
   onAdminAuthEvent?: (event: AdminAuthEvent, clientIp: string | null) => void;
 }
 
@@ -121,38 +120,21 @@ export function createHandler(
       handler: async () => jsonSuccess(null),
     },
     {
-      method: 'GET',
-      path: '/api/admin/backup/import',
-      handler: async () => jsonSuccess(await options.backupImport!.getActiveSession()),
-    },
-    {
       method: 'POST',
-      path: '/api/admin/backup/import',
+      path: '/api/admin/backup/restore',
       handler: async (request) => {
-        const body = await readJsonLimited<StartBackupImportInput>(request, 64 * 1024);
-        return jsonSuccess(await options.backupImport!.start(body));
-      },
-    },
-    {
-      method: 'PUT',
-      path: '/api/admin/backup/import/:id/batches/:sequence',
-      handler: async (request, params) => {
-        const digest = request.headers.get('x-pomment-batch-sha256') ?? '';
-        const bytes = await readBytesLimited(request, 1024 * 1024 + 1);
-        return jsonSuccess(await options.backupImport!.appendBatch(params.id, Number(params.sequence), digest, bytes));
-      },
-    },
-    {
-      method: 'POST',
-      path: '/api/admin/backup/import/:id/complete',
-      handler: async (_request, params) => jsonSuccess(await options.backupImport!.complete(params.id)),
-    },
-    {
-      method: 'DELETE',
-      path: '/api/admin/backup/import/:id',
-      handler: async (_request, params) => {
-        await options.backupImport!.abort(params.id);
-        return jsonSuccess(null);
+        if (!options.backupRestore) throw new ServiceUnavailableError('backup restore is unavailable');
+        let form: FormData;
+        try {
+          form = await request.formData();
+        } catch {
+          throw new ValidationError('restore expects a multipart form');
+        }
+        const data = parseBackup(
+          await formText(form, 'threads', BACKUP_THREADS_FILE),
+          await formText(form, 'posts', BACKUP_POSTS_FILE),
+        );
+        return jsonSuccess(await options.backupRestore.replaceAll(data));
       },
     },
     {
@@ -304,10 +286,6 @@ export function createHandler(
     try {
       const url = new URL(request.url);
 
-      if (pathname.startsWith('/api/public/') && options.backupImport && (await options.backupImport.isImporting())) {
-        throw new ServiceUnavailableError('backup import is in progress');
-      }
-
       for (const route of routes) {
         if (route.method !== request.method) {
           continue;
@@ -324,17 +302,6 @@ export function createHandler(
             }
             if (isUnsafeMethod(request.method) && request.headers.get('origin') !== options.adminOrigin) {
               throw new ForbiddenError('invalid origin');
-            }
-            if (route.path.startsWith('/api/admin/backup/') && !options.backupImport) {
-              throw new ServiceUnavailableError('backup import is unavailable');
-            }
-            if (
-              !route.path.startsWith('/api/admin/backup/') &&
-              !isImportSafeAdminPath(route.path) &&
-              options.backupImport &&
-              (await options.backupImport.isImporting())
-            ) {
-              throw new ServiceUnavailableError('backup import is in progress');
             }
           }
           return withAdminHeaders(await route.handler(request, matched.params), pathname);
@@ -414,8 +381,10 @@ function isUnsafeMethod(method: string): boolean {
   return method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
 }
 
-function isImportSafeAdminPath(path: string): boolean {
-  return path === '/api/admin/login' || path === '/api/admin/logout' || path === '/api/admin/health';
+async function formText(form: FormData, field: string, file: string): Promise<string> {
+  const value = form.get(field);
+  if (value === null) throw new ValidationError(`missing ${field} field (${file})`);
+  return typeof value === 'string' ? value : await value.text();
 }
 
 function withAdminHeaders(response: Response, pathname: string): Response {
