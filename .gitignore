@@ -12,3 +12,7 @@ apps
 
 .DS_Store
 .idea
+
+# Coding Agent skills, installed by `bun run skills:sync`
+.agents/skills/
+.claude/skills/

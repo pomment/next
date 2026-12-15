@@ -32,11 +32,13 @@ Replace `<repository-url>` with this repository's clone URL:
 
 ```sh
 sudo git clone <repository-url> /opt/pomment-next
-sudo /usr/local/bin/bun install --cwd /opt/pomment-next --frozen-lockfile
+sudo /usr/local/bin/bun install --cwd /opt/pomment-next --frozen-lockfile --ignore-scripts
 sudo /usr/local/bin/bun run --cwd /opt/pomment-next build
 ```
 
 The build command creates `admin-ui/dist`. Production startup deliberately does not rebuild assets.
+
+`--ignore-scripts` skips the root `postinstall`, which installs Coding Agent skills for development checkouts and is not needed on a server.
 
 ## 3. Configure Authentication
 
@@ -113,7 +115,7 @@ Back up the database, update the root-owned application tree, rebuild the UI, an
 ```sh
 sudo /usr/local/bin/bun run --cwd /opt/pomment-next backup export --db /var/lib/pomment-next/pomment.db --output /root/pomment-backup
 sudo git -C /opt/pomment-next pull --ff-only
-sudo /usr/local/bin/bun install --cwd /opt/pomment-next --frozen-lockfile
+sudo /usr/local/bin/bun install --cwd /opt/pomment-next --frozen-lockfile --ignore-scripts
 sudo /usr/local/bin/bun run --cwd /opt/pomment-next build
 sudo systemctl restart pomment-next
 curl -fsS http://127.0.0.1:8080/api/health

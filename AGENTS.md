@@ -102,6 +102,12 @@ Expected health response:
 {"code":200,"data":null}
 ```
 
+## Coding Agent Skills
+
+- `skills/` holds repository skills; `tuu-*` skills come from `tuuject/skills`, pinned by the `skills` field in `package.json`.
+- `.agents/skills/` and `.claude/skills/` are generated copies. Do not edit them; edit `skills/` (or `tuuject/skills` upstream) and run `bun run skills:sync`.
+- Commit the resulting `skills-lock.json` change together with the skill change.
+
 ## Git Hygiene
 
 - Do not commit `node_modules`, SQLite database files, `.env`, or local logs.

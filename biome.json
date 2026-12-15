@@ -10,7 +10,9 @@
       "!!admin-ui/src/routeTree.gen.ts",
       "!!apps",
       "!!apps-*.7z",
-      "!!skills/**/examples/**"
+      "!!skills/**/examples/**",
+      "!!.agents/skills",
+      "!!.claude/skills"
     ]
   },
   "formatter": {

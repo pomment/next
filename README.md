@@ -122,6 +122,12 @@ A packaged ZIP is limited to 64 MiB; packaging, ZIP validation, CLI, and HTTP up
 
 All admin routes except `POST /api/admin/login` require the HttpOnly admin session cookie. Unsafe admin requests must come from `POMMENT_ADMIN_ORIGIN`.
 
+## Coding Agent Skills
+
+`bun install` also runs `bun run skills:sync` in a local git checkout (skipped in CI; a failed sync only warns). It copies the repository skills in `skills/` into `.agents/skills/` with `.claude/skills/` links, and installs the shared skills pinned by the `skills` field of `package.json` (currently `tuuject/skills`). Both directories are generated and ignored by Git. `skills-lock.json` records sources and content hashes and is committed.
+
+Bun runs `postinstall` on every `bun install`, so rerunning it is enough; `bun run skills:sync` does the same step alone. After changing `skills/` or the `skills` field, sync and commit the updated `skills-lock.json` with the change. Edit shared `tuu-*` skills upstream in `tuuject/skills`, then bump `ref`. When a repository skill is deleted or renamed, remove the old copy with `bunx skills remove <name> -y`.
+
 ## Deferred
 
 - Existing JSON data migration
