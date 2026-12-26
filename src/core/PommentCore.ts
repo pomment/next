@@ -164,10 +164,18 @@ export class PommentCore {
         hasToken: challengeResponse !== undefined && challengeResponse !== '',
       }),
     );
-    await this.deps.storage.updatePost(threadId, {
-      ...post,
-      hidden: false,
-      rating: result.score ?? 0,
+    await this.deps.storage.transaction(async (storage) => {
+      // An admin edit or a backup restore may have changed or removed the post during verification.
+      const current = await storage.getPost(threadId, post.id);
+      if (!current) {
+        return;
+      }
+      await storage.updatePost(threadId, {
+        ...current,
+        hidden: false,
+        rating: result.score ?? 0,
+      });
+      await this.refreshThreadMetaWithStorage(storage, threadId);
     });
   }
 

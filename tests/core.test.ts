@@ -303,11 +303,49 @@ describe('PommentCore', () => {
     expect(post.hidden).toBe(true);
     expect(post.rating).toBe(0);
 
-    await waitFor(() => storage.listPosts(thread.id).then((posts) => posts.some((p) => !p.hidden)));
+    await waitFor(() => core.getThreadMetaById(thread.id).then((meta) => meta.amount === 1));
 
     const stored = await storage.getPost(thread.id, post.id);
     expect(stored?.hidden).toBe(false);
     expect(stored?.rating).toBe(0.9);
+  });
+
+  test('captcha approval keeps edits made during verification', async () => {
+    const storage = new MemoryStorage();
+    const verification = Promise.withResolvers<{ passed: boolean; score?: number }>();
+    const core = new PommentCore({
+      storage,
+      captcha: { verify: () => verification.promise },
+      config: { captcha: { enabled: true, minimumScore: 0.5 } },
+    });
+
+    const post = await core.createUserPost({
+      slug: 'captcha-edit',
+      url: 'https://example.com/edit',
+      title: 'Edited Post',
+      name: 'Erin',
+      email: 'erin@example.com',
+      content: 'before',
+      challengeResponse: 'valid',
+    });
+    const thread = await core.getThreadMetaBySlug('captcha-edit');
+    expect(thread.amount).toBe(0);
+
+    await core.editPost({
+      threadId: thread.id,
+      id: post.id,
+      name: post.name,
+      email: post.email,
+      website: post.website,
+      content: 'after',
+      hidden: true,
+      receiveEmail: post.receiveEmail,
+      byAdmin: post.byAdmin,
+    });
+    verification.resolve({ passed: true, score: 0.9 });
+
+    await waitFor(() => core.getThreadMetaById(thread.id).then((meta) => meta.amount === 1));
+    expect((await storage.getPost(thread.id, post.id))?.content).toBe('after');
   });
 
   test('captcha-enabled post with failed verification still becomes visible', async () => {
